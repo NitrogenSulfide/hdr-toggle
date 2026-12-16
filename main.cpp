@@ -129,11 +129,89 @@ void notify(const WCHAR *msg)
     Shell_NotifyIcon(NIM_MODIFY, &note);
 }
 
+enum class HdrState { Unknown, Off, On, Unavailable };
+HdrState shown = HdrState::Unknown;
+constexpr const char *labels[] = {"unknown", "OFF", "ON", "unavailable"};
+
+HdrState readState()
+{
+    ColorInfo c{};
+    WCHAR device[CCHDEVICENAME]{};
+    LONG error = primary(c, device);
+    if (error == ERROR_DUP_NAME || (!error && !(c.flags & Supported)))
+        return HdrState::Unavailable;
+    if (error)
+        return HdrState::Unknown;
+    return c.mode == 2 ? HdrState::On : HdrState::Off; // DISPLAYCONFIG_ADVANCED_COLOR_MODE_HDR
+}
+
+// A color icon resource with a one-pixel border for light and dark taskbars.
+HICON sun(HdrState state)
+{
+    struct
+    {
+        BITMAPINFOHEADER header;
+        DWORD pixels[16][16];
+        DWORD mask[16];
+    } image{};
+    image.header = {sizeof(BITMAPINFOHEADER), 16, 32, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+    bool on = state == HdrState::On;
+    bool off = state == HdrState::Off;
+    WORD rows[18] = {0, 0, 0x0180, 0x2184, 0x1188, 0x03c0, 0x0660, 0x0c30, 0x7c3e,
+                     0x7c3e, 0x0c30, 0x0660, 0x03c0, 0x1188, 0x2184, 0x0180, 0, 0};
+    if (on)
+        for (int i = 6; i <= 11; ++i)
+            rows[i] |= 0x03c0;
+    if (!on && !off)
+    {
+        ZeroMemory(rows, sizeof rows);
+        rows[8] = rows[9] = 0x0ff0;
+    }
+    DWORD color = on ? 0xffffc431 : off ? 0xffd3deea : 0xffadb4be;
+    for (int y = 0; y < 16; ++y)
+    {
+        unsigned nearBits = rows[y] | rows[y+1] | rows[y+2];
+        unsigned border = nearBits | (nearBits << 1) | (nearBits >> 1);
+        image.mask[y] = _byteswap_ushort(WORD(~border));
+        for (int x = 0; x < 16; ++x)
+        {
+            unsigned bit = 1u << x;
+            image.pixels[y][x] = (rows[y+1] & bit) ? color : (border & bit) ? 0xff202630 : 0;
+        }
+    }
+    return CreateIconFromResourceEx(reinterpret_cast<BYTE *>(&image), sizeof image, TRUE,
+                                    0x00030000, 16, 16, LR_DEFAULTCOLOR);
+}
+
+void refreshIcon(bool adding = false)
+{
+    HdrState state = readState();
+    if (!adding && (!inTray || (state == shown && icon.hIcon)))
+        return;
+    auto next = icon;
+    next.hIcon = sun(state);
+    if (!next.hIcon)
+        return;
+    StringCchPrintf(next.szTip, 128, L"Primary HDR %hs  |  %s", labels[int(state)],
+                    hotkeyError ? L"Shortcut unavailable" : L"Win+Alt+B");
+    if (!Shell_NotifyIcon(adding ? NIM_ADD : NIM_MODIFY, &next))
+    {
+        DestroyIcon(next.hIcon);
+        return;
+    }
+    if (icon.hIcon)
+        DestroyIcon(icon.hIcon);
+    icon = next;
+    shown = state;
+    inTray = true;
+}
+
 void toggle()
 {
     ColorInfo c{};
     WCHAR device[CCHDEVICENAME]{};
     LONG e = primary(c, device);
+    SetTimer(window, 2, 750, nullptr);
     if (e == ERROR_DUP_NAME)
         return notify(L"Primary display is mirrored. No change made.");
     if (!e)
@@ -143,6 +221,7 @@ void toggle()
         SetHdr req{{DISPLAYCONFIG_DEVICE_INFO_TYPE(16), sizeof req, c.header.adapterId, c.header.id},
                    (c.flags & Enabled) ? 0u : 1u};
         e = DisplayConfigSetDeviceInfo(&req.header);
+        refreshIcon();
     }
     if (e)
     {
@@ -159,21 +238,8 @@ void addIcon(HWND w)
     icon.uID = 1;
     icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     icon.uCallbackMessage = Callback;
-    // Monochrome sun, with a dark outline for light taskbars.
-    WORD mask[16], pixels[16] = {0,      0x0180, 0x2184, 0x1008, 0x03c0, 0x0660, 0x0c30, 0x6c36,
-                                 0x6c36, 0x0c30, 0x0660, 0x03c0, 0x1008, 0x2184, 0x0180, 0};
-    for (int i = 0; i < 16; i++)
-    {
-        WORD row = pixels[i] | (i ? pixels[i - 1] : 0) | (i < 15 ? pixels[i + 1] : 0);
-        mask[i] = _byteswap_ushort(WORD(~(row | (row << 1) | (row >> 1))));
-    }
-    for (auto &p : pixels)
-        p = _byteswap_ushort(p);
-    if (!icon.hIcon)
-        icon.hIcon = CreateIcon(nullptr, 16, 16, 1, 1, (BYTE *)mask, (BYTE *)pixels);
-    StringCchCopy(icon.szTip, 128,
-                  hotkeyError ? L"Toggle primary HDR (shortcut unavailable)" : L"Toggle primary HDR (Win+Alt+B)");
-    inTray = Shell_NotifyIcon(NIM_ADD, &icon) != FALSE;
+    inTray = false;
+    refreshIcon(true);
     static int retries = 0;
     if (!inTray)
     {
@@ -201,8 +267,21 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
     switch (msg)
     {
     case Status:
-        return (inTray ? 1 : 0) | (hotkeyError ? 0 : 2) | (hooked ? 4 : 0);
+        return (inTray ? 1 : 0) | (hotkeyError ? 0 : 2) | (hooked ? 4 : 0) | (int(shown) << 3);
+    case WM_DISPLAYCHANGE:
+    case WM_SETTINGCHANGE:
+    case WM_DEVICECHANGE:
+    case WM_POWERBROADCAST:
+        // Coalesce events while the display driver settles. No idle timer.
+        SetTimer(w, 2, 500, nullptr);
+        return DefWindowProc(w, msg, wp, lp);
     case WM_TIMER:
+        if (wp == 2)
+        {
+            KillTimer(w, 2);
+            refreshIcon();
+            return 0;
+        }
         if (!inTray)
             addIcon(w);
         return 0;
@@ -215,7 +294,9 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
             toggle();
         if (lp == WM_RBUTTONUP)
         {
+            refreshIcon();
             HMENU menu = CreatePopupMenu();
+            AppendMenu(menu, MF_STRING | MF_GRAYED, 0, icon.szTip);
             AppendMenu(menu, MF_STRING, 1, L"Toggle primary HDR");
             AppendMenu(menu, MF_STRING, 2, L"Exit");
             POINT p{};
@@ -269,9 +350,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR args, int)
         char line[256];
         int len = sprintf_s(line,
                             "Primary=%ls error=%ld HDRsupported=%d userEnabled=%d mode=%u shortcutError=%lu running=%d "
-                            "tray=%d shortcutReady=%d hook=%d\r\n",
+                            "tray=%d shortcutReady=%d hook=%d icon=%s\r\n",
                             device, e, !!(c.flags & Supported), !!(c.flags & Enabled), c.mode, err, !!running,
-                            !!(state & 1), !!(state & 2), !!(state & 4));
+                            !!(state & 1), !!(state & 2), !!(state & 4), labels[(state >> 3) & 3]);
         DWORD written;
         WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), line, len, &written, nullptr);
         return e || !(c.flags & Supported) || err || (running && (state & 3) != 3);

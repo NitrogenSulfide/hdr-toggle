@@ -6,7 +6,7 @@
 
 Requires Windows 11 24H2 or later, x64, and an HDR-capable primary display. One portable native executable. No installer, separate runtime, service, network access, or display polling.
 
-## Use
+## Use (current source build)
 
 1. Save the executable somewhere permanent and run it as a normal user. The sun may be under the taskbar's hidden icons arrow.
 2. Press **Win + Alt + B** or left-click the sun. A brief blank screen during the switch is normal.
@@ -14,13 +14,13 @@ Requires Windows 11 24H2 or later, x64, and an HDR-capable primary display. One 
 
 For automatic startup, press **Win + R**, enter `shell:startup`, and put a shortcut to the executable in that folder. Remove the shortcut to undo it.
 
-The app looks up the Windows primary display on each toggle. It skips mirrored primary displays to avoid changing multiple screens. The sun is a button, not an HDR status indicator.
+The app looks up the Windows primary display on each toggle. It skips mirrored primary displays to avoid changing multiple screens. A **solid gold sun** means HDR is on. A **hollow silver sun** means it is off. A dash means the status is unknown or HDR is unavailable. Hover or right-click for the current status in words.
 
 ## How the shortcut works
 
 The app tries `RegisterHotKey` first. If another program or Windows already owns the combination, it installs a low-level keyboard hook for the session. Windows sends keyboard events to that hook. It checks for B with Win and Alt held, suppresses the matching B press and repeats, and passes other keys through. It never logs or transmits keystrokes. Exit the app to release the shortcut.
 
-The executable is unsigned. You can inspect [main.cpp](main.cpp) and build it yourself. It uses the Windows DisplayConfig API to change the primary target's HDR setting.
+The v1.0.0 executable is unsigned. You can inspect [main.cpp](main.cpp) and build it yourself. It uses the Windows DisplayConfig API to change the primary target's HDR setting.
 
 ## Build and check
 
