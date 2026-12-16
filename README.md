@@ -34,3 +34,18 @@ With Visual Studio Build Tools (Desktop development with C++ and a Windows SDK),
 The check reads display and shortcut status without switching HDR. When the app is running, look for `tray=1 shortcutReady=1`. A value of `hook=1` means the fallback is in use. With the app closed, error 1409 means the shortcut is already registered. Launch the app normally to try the fallback.
 
 To verify a switch, run the check before and after using the shortcut. On a typical HDR display, `mode=0` means SDR and `mode=2` means HDR. Press the shortcut again to restore the original setting.
+
+## Code signing policy
+
+**v1.0.0 is unsigned.** Signing is planned and requires approval from the Foundation. The following credit applies only to future releases explicitly marked as signed.
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+[NitrogenSulfide](https://github.com/NitrogenSulfide) is the author, reviewer and signing approver. External contributions require review. Each signing request requires manual approval of a GitHub Actions build from reviewed source. See the [release procedure](SIGNING.md).
+
+**Privacy policy**
+HDR Toggle does not collect or transmit personal data. It makes no network connections and does not record keyboard input.
+
+To uninstall, exit the app, remove any startup shortcut you created, and delete the executable.
+
+[MIT license](LICENSE)
